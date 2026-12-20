@@ -55,9 +55,7 @@ def heading_slug(text):
     return text.replace(' ', '-')
 
 
-def check():
-    errors = []
-    documents = {p: p.read_text(encoding='utf-8') for p in ROOT.glob('*.md')}
+def collect_anchors(documents, errors):
     anchors = {}
     for path, text in documents.items():
         explicit = re.findall(r'<a id="([^"]+)"></a>', text)
@@ -73,7 +71,10 @@ def check():
                 suffix += 1
                 candidate = f'{slug}-{suffix}'
             anchors[path].add(candidate)
+    return anchors
 
+
+def check_local_links(documents, anchors, errors):
     for path, text in documents.items():
         for target in re.findall(r'\[[^\]\n]*\]\(([^)\s]+)\)', text):
             link = urlsplit(target)
@@ -85,6 +86,8 @@ def check():
             elif link.fragment and unquote(link.fragment) not in anchors.get(destination, set()):
                 errors.append(f'{path.name}: missing anchor: {target}')
 
+
+def load_catalog_and_index(documents, errors):
     data = json.loads((ROOT / 'data/episodes.json').read_text(encoding='utf-8'))
     episodes = data['episodes']
     numbers = [e['number'] for e in episodes]
@@ -99,7 +102,10 @@ def check():
         rows[int(number)] = row
     if sorted(rows) != numbers:
         errors.append('Index and JSON catalog have different episode numbers')
+    return episodes, rows, checked_on
 
+
+def check_episode_entries(documents, episodes, rows, checked_on, errors):
     translated_files = set()
     chapter_count = 0
     for episode in episodes:
@@ -145,6 +151,18 @@ def check():
         errors.append('Translation files and catalog translation entries differ')
     if list(ROOT.glob('Episode-*.txt')):
         errors.append('Legacy Episode-*.txt files remain after the Markdown migration')
+    return translated_files, chapter_count
+
+
+def check():
+    errors = []
+    documents = {p: p.read_text(encoding='utf-8') for p in ROOT.glob('*.md')}
+    anchors = collect_anchors(documents, errors)
+    check_local_links(documents, anchors, errors)
+    episodes, rows, checked_on = load_catalog_and_index(documents, errors)
+    translated_files, chapter_count = check_episode_entries(
+        documents, episodes, rows, checked_on, errors,
+    )
     if errors:
         for error in errors:
             print(f'ERROR: {error}', file=sys.stderr)
